@@ -46,3 +46,16 @@ def main() -> None:
     # you then end up with a massive matrix of floats
     training_labels = encode_labels(y_train)
     test_labels = encode_labels(y_test)
+
+    # Hyperparameters
+    
+    # rate at which the weights are changed. 
+    learning_rate = 0.005
+    # total number of forward and backward propagations(runs) (forward & backward for entire dataset = 1 epoch)
+    epochs = 20
+    # size of the hidden layer (100 neurons)
+    hidden_size = 100
+    # input layer size, 28*28 pixel images so 784 features (1 neuron for each grayscale value)
+    pixels_per_image = 784
+    # output layer size, number of labels (0-9) so 10 neurons
+    num_labels = 10
