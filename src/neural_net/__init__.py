@@ -20,6 +20,14 @@ def encode_labels(labels: NDArray[np.uint8], dimension: int=10) -> NDArray[np.fl
     encoded_labels = labels[..., None] == np.arange(dimension)[None]
     return encoded_labels.astype(np.float64)
 
+# returns the input if it's positive, 0 otherwise
+def relu(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    return (x > 0) * x
+
+# returns 1.0 where output is positive, 0.0 otherwise
+def relu_deriv(output: NDArray[np.float64]) -> NDArray[np.float64]:
+    return (output > 0).astype(np.float64)
+
 def main() -> None:
     x_train = load_images(DATA_DIR / "train-images-idx3-ubyte.gz")
     y_train = load_labels(DATA_DIR / "train-labels-idx1-ubyte.gz")
