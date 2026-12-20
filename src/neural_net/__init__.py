@@ -16,6 +16,10 @@ def load_labels(path: Path) -> NDArray[np.uint8]:
         struct.unpack(">II", f.read(8))
         return np.frombuffer(f.read(), dtype=np.uint8)
 
+def encode_labels(labels: NDArray[np.uint8], dimension: int=10) -> NDArray[np.float64]:
+    encoded_labels = labels[..., None] == np.arange(dimension)[None]
+    return encoded_labels.astype(np.float64)
+
 def main() -> None:
     x_train = load_images(DATA_DIR / "train-images-idx3-ubyte.gz")
     y_train = load_labels(DATA_DIR / "train-labels-idx1-ubyte.gz")
@@ -27,3 +31,10 @@ def main() -> None:
     # these variables are now massive arrays with values like 0.03, 0.54 ...
     training_images = x_train / 255
     test_images = x_test / 255
+
+    # next we convert the labels into a vector using one-hot encoding.
+    # wtf is that you ask? It looks like it just creates a single row (of 10 float64 entries) for each label
+    # If the label is One it looks like [0., 1. , 0., 0., ...]
+    # you then end up with a massive matrix of floats
+    training_labels = encode_labels(y_train)
+    test_labels = encode_labels(y_test)
