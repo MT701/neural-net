@@ -1,0 +1,23 @@
+import gzip
+import struct
+import numpy as np
+from pathlib import Path
+from numpy.typing import NDArray
+
+DATA_DIR = Path(__file__).resolve().parent / "data" / "mnist"
+
+def load_images(path: Path) -> NDArray[np.uint8]:
+    with gzip.open(path, "rb") as f:
+        _, n, rows, cols = struct.unpack(">IIII", f.read(16))
+        return np.frombuffer(f.read(), dtype=np.uint8).reshape(n, rows, cols)
+
+def load_labels(path: Path) -> NDArray[np.uint8]:
+    with gzip.open(path, "rb") as f:
+        struct.unpack(">II", f.read(8))
+        return np.frombuffer(f.read(), dtype=np.uint8)
+
+def main() -> None:
+    x_train = load_images(DATA_DIR / "train-images-idx3-ubyte.gz")
+    y_train = load_labels(DATA_DIR / "train-labels-idx1-ubyte.gz")
+    x_test = load_images(DATA_DIR / "t10k-images-idx3-ubyte.gz")
+    y_test = load_labels(DATA_DIR / "t10k-labels-idx1-ubyte.gz")
