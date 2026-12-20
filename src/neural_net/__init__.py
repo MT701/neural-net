@@ -37,8 +37,8 @@ def main() -> None:
     # the image data is a number between 0-255. This represents the grayscale value (0 - black, 255 white)
     # we convert these into floats which are better for training
     # these variables are now massive arrays with values like 0.03, 0.54 ...
-    training_images = x_train / 255
-    test_images = x_test / 255
+    training_images = (x_train / 255).reshape(len(x_train), 784)
+    test_images = (x_test / 255).reshape(len(x_test), 784)
 
     # next we convert the labels into a vector using one-hot encoding.
     # wtf is that you ask? It looks like it just creates a single row (of 10 float64 entries) for each label
@@ -72,3 +72,87 @@ def main() -> None:
     # it would already start biased. larger numbers means tweaks during the back propagation would have less of an effect.
     weights_1 = 0.2 * rng.random((pixels_per_image, hidden_size)) - 0.1
     weights_2 = 0.2 * rng.random((hidden_size, num_labels)) - 0.1
+
+    # Okay this is the training run
+    # so first we loop over the epochs (20 runs forward and backward over the entire dataset)
+    for epoch in range(epochs):
+        # we start the loss at 0. The loss is the ultimate goal here. The entire goal
+        # of neural networks is the reduce the loss value as much as possible.
+        training_loss = 0.0
+        # we've made no accurate predictions so 0, obviously
+        training_accurate_predictions = 0
+
+        # now let's loop over each of the training images
+        for i in range(len(training_images)):
+            # input layer, all 784 pixel values
+            input_layer = training_images[i]
+            # hidden layer is the value of each neuron in that layer (100 values in an array)
+            # we use matrix multiplication here. that's a really fast way of multiplying
+            # each input pixel against it's matching weight and then sums them up for each neuron in the hidden layer.
+            hidden_layer = np.dot(input_layer, weights_1)
+            # now we use the relu function to decide whether to 'activate' the neuron or not.
+            # positive values pass through, negative go to 0 (stays quiet)
+            hidden_layer = relu(hidden_layer)
+
+            # dropout is a trick to stop the model from overfitting
+            # overfitting is when a model does really well on the training data, but
+            # falls over when it sees real world examples not in the training set.
+        
+            # here we generate a 100 0's & 1's
+            dropout_mask = rng.integers(low=0, high=2, size=hidden_layer.shape)
+
+            # by temporarily turning some neurons off it forces the other neurons to improve.
+            # this spreads the workload across all the neurons evenly which helps to generalise the model.
+            hidden_layer *= dropout_mask * 2
+
+            # now we just matrix multiply the hidden layer with the 2nd set of weights.
+            # no relu here because a negative score is a useful signal.
+            # if the output is -5.0 for 4 we can say, 'definitely not this number' 
+            output_layer = np.dot(hidden_layer, weights_2)
+
+            # the function here is the loss function. remember the hot-encoded array from earlier.
+            # so for each of those 10 values we subtract the corresponding prediction made by the network.
+            # we then square this to punish large misses and so negatives and positives don't cancel each other out.
+            # then we keep a running loss value.
+            training_loss += np.sum((training_labels[i] - output_layer) ** 2)
+
+            # this is for the humans reading this
+            # we can see how many predictions it got right
+            training_accurate_predictions += int(
+                np.argmax(output_layer) == np.argmax(training_labels[i])
+            )
+
+            # below is the start of the back propagation
+            # delta is just how much blame belongs to each neuron
+            # and how do they need to change (increase or decrease)
+            output_layer_delta = training_labels[i] - output_layer
+            hidden_layer_delta = np.dot(weights_2, output_layer_delta) * relu_deriv(hidden_layer)
+            hidden_layer_delta *= dropout_mask
+
+            # np.outer multiplies every input neuron by every delta in the next layer (how much it needs to change)
+            # the loop then starts again with the updated weights
+            # learning rate is by how much it shifts (small nudge so it doesn't overshoot)
+            weights_1 += learning_rate * np.outer(input_layer, hidden_layer_delta)
+            weights_2 += learning_rate * np.outer(hidden_layer, output_layer_delta)
+
+        # run the same forward pass on the test images
+        # there's no dropout here because we actually want to see each neurons
+        # contributions. This is the actual performance of the trained weights
+        test_predictions = relu(test_images @ weights_1) @ weights_2
+
+        # this is test loss for this epoch, we use the same loss function as we
+        # did in training.
+        test_loss = np.sum((test_labels - test_predictions) ** 2)
+        test_accurate_predictions = np.sum(
+            np.argmax(test_predictions, axis=1) == np.argmax(test_labels, axis=1)
+        )
+
+        print(
+            (
+                f"Epoch: {epoch}\n"
+                f"  Training set error: {training_loss / len(training_images):.3f}\n"
+                f"  Training set accuracy: {training_accurate_predictions / len(training_images)}\n"
+                f"  Test set error: {test_loss / len(test_images):.3f}\n"
+                f"  Test set accuracy: {test_accurate_predictions / len(test_images)}"
+            )
+        )
