@@ -59,3 +59,16 @@ def main() -> None:
     pixels_per_image = 784
     # output layer size, number of labels (0-9) so 10 neurons
     num_labels = 10
+
+    # create a seed so we can reliably generate the starting weights. This is required so 
+    # multiple runs can attribute improvements or regressions to changes made in config
+    # not the random start weights
+    seed = 42
+    rng = np.random.default_rng(seed)
+
+    # weight initialisation
+    # I wondered what the magic numbers were. They're for centering the weights around 0 and scaling them down.
+    # why? starting with massive positive scores means two things. positive only means neurons can't say 'no, less'
+    # it would already start biased. larger numbers means tweaks during the back propagation would have less of an effect.
+    weights_1 = 0.2 * rng.random((pixels_per_image, hidden_size)) - 0.1
+    weights_2 = 0.2 * rng.random((hidden_size, num_labels)) - 0.1
