@@ -21,3 +21,9 @@ def main() -> None:
     y_train = load_labels(DATA_DIR / "train-labels-idx1-ubyte.gz")
     x_test = load_images(DATA_DIR / "t10k-images-idx3-ubyte.gz")
     y_test = load_labels(DATA_DIR / "t10k-labels-idx1-ubyte.gz")
+
+    # the image data is a number between 0-255. This represents the grayscale value (0 - black, 255 white)
+    # we convert these into floats which are better for training
+    # these variables are now massive arrays with values like 0.03, 0.54 ...
+    training_images = x_train / 255
+    test_images = x_test / 255
