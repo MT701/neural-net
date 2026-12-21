@@ -69,7 +69,7 @@ def main() -> None:
     # rate at which the weights are changed. 
     learning_rate = 0.005
     # total number of forward and backward propagations(runs) (forward & backward for entire dataset = 1 epoch)
-    epochs = 20
+    epochs = 100
     # size of the hidden layer (100 neurons)
     hidden_size = 100
     # input layer size, 28*28 pixel images so 784 features (1 neuron for each grayscale value)
