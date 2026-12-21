@@ -1,10 +1,14 @@
 import gzip
+import json
 import struct
 import numpy as np
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Union
 from numpy.typing import NDArray
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "mnist"
+RUNS_DIR = Path(__file__).resolve().parent / "runs"
 
 def load_images(path: Path) -> NDArray[np.uint8]:
     with gzip.open(path, "rb") as f:
@@ -27,6 +31,19 @@ def relu(x: NDArray[np.float64]) -> NDArray[np.float64]:
 # returns 1.0 where output is positive, 0.0 otherwise
 def relu_deriv(output: NDArray[np.float64]) -> NDArray[np.float64]:
     return (output > 0).astype(np.float64)
+
+def save_run(
+    config: dict[str, Union[int, float]],
+    metrics: list[dict[str, Union[int, float]]],
+    runs_dir: Path = RUNS_DIR,
+) -> Path:
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+    run_path = runs_dir / f"{timestamp}.json"
+    run_data = {"config": config, "metrics": metrics}
+    with run_path.open("w", encoding="utf-8") as f:
+        json.dump(run_data, f, indent=2)
+    return run_path
 
 def main() -> None:
     x_train = load_images(DATA_DIR / "train-images-idx3-ubyte.gz")
@@ -72,6 +89,8 @@ def main() -> None:
     # it would already start biased. larger numbers means tweaks during the back propagation would have less of an effect.
     weights_1 = 0.2 * rng.random((pixels_per_image, hidden_size)) - 0.1
     weights_2 = 0.2 * rng.random((hidden_size, num_labels)) - 0.1
+
+    metrics: list[dict[str, Union[int, float]]] = []
 
     # Okay this is the training run
     # so first we loop over the epochs (20 runs forward and backward over the entire dataset)
@@ -147,12 +166,38 @@ def main() -> None:
             np.argmax(test_predictions, axis=1) == np.argmax(test_labels, axis=1)
         )
 
+        train_error = float(training_loss / len(training_images))
+        train_accuracy = float(training_accurate_predictions / len(training_images))
+        test_error = float(test_loss / len(test_images))
+        test_accuracy = float(test_accurate_predictions / len(test_images))
+
+        metrics.append(
+            {
+                "epoch": epoch,
+                "train_error": round(train_error, 4),
+                "train_accuracy": round(train_accuracy, 4),
+                "test_error": round(test_error, 4),
+                "test_accuracy": round(test_accuracy, 4),
+            }
+        )
+
         print(
             (
                 f"Epoch: {epoch}\n"
-                f"  Training set error: {training_loss / len(training_images):.3f}\n"
-                f"  Training set accuracy: {training_accurate_predictions / len(training_images)}\n"
-                f"  Test set error: {test_loss / len(test_images):.3f}\n"
-                f"  Test set accuracy: {test_accurate_predictions / len(test_images)}"
+                f"  Training set error: {train_error:.3f}\n"
+                f"  Training set accuracy: {train_accuracy}\n"
+                f"  Test set error: {test_error:.3f}\n"
+                f"  Test set accuracy: {test_accuracy}"
             )
         )
+
+    config: dict[str, Union[int, float]] = {
+        "seed": seed,
+        "learning_rate": learning_rate,
+        "epochs": epochs,
+        "hidden_size": hidden_size,
+        "pixels_per_image": pixels_per_image,
+        "num_labels": num_labels,
+    }
+    run_path = save_run(config, metrics)
+    print(f"\nSaved run log to {run_path}")
