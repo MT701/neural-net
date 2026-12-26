@@ -71,6 +71,8 @@ def main() -> None:
     learning_rate = 0.005
     # Total number of full passes over the dataset
     epochs = 100
+    # Number of training images processed together before updating weights
+    batch_size = 64
     # Size of the hidden layers
     hidden_size_1 = 50
     hidden_size_2 = 50
@@ -118,19 +120,21 @@ def main() -> None:
         # Now let's loop over each of the training images
         # Let's randomise the order each epoch so there's no chance of subtle order biases from creeping in.
         indices = rng.permutation(len(training_images))
-        for i in indices:
-            # Input layer, all 784 neurons (pixel values)
-            input_layer = training_images[i]
+        for start in range(0, len(training_images), batch_size):
+            batch_indices = indices[start : start + batch_size]
+            input_layer = training_images[batch_indices]
+            batch_labels = training_labels[batch_indices]
+            current_batch_size = len(batch_indices)
 
-            # First hidden layer (50 values in an array).
+            # First hidden layer (batch_size, 50).
             # Matrix multiplication multiplies each pixel input against its matching weight and sums them up.
             # ReLU decides whether to 'activate' each neuron: positive values pass through, negative go to 0 (stays quiet).
-            hidden_layer_1 = relu(np.dot(input_layer, weights_1) + bias_1)
+            hidden_layer_1 = relu(input_layer @ weights_1 + bias_1)
 
             # Dropout is a trick to stop the model from overfitting.
             # Overfitting is when a model does really well on the training data, but
             # falls over when it sees real world examples not in the training set.
-            # Here we generate 50 0s & 1s to temporarily turn ~50% of neurons off.
+            # Here we generate 0s & 1s to temporarily turn ~50% of neurons off.
             dropout_mask_1 = rng.integers(low=0, high=2, size=hidden_layer_1.shape)
 
             # By temporarily turning some neurons off it forces the other neurons to improve,
@@ -138,27 +142,29 @@ def main() -> None:
             # We multiply by 2 to keep the scale, since we turned 50% off.
             hidden_layer_1 *= dropout_mask_1 * 2
 
-            # Second hidden layer (50 values), using the first hidden layer's outputs as inputs.
+            # Second hidden layer (batch_size, 50), using the first hidden layer's outputs as inputs.
             # Same ReLU activation and 50% dropout pattern as above.
-            hidden_layer_2 = relu(np.dot(hidden_layer_1, weights_2) + bias_2)
+            hidden_layer_2 = relu(hidden_layer_1 @ weights_2 + bias_2)
             dropout_mask_2 = rng.integers(low=0, high=2, size=hidden_layer_2.shape)
             hidden_layer_2 *= dropout_mask_2 * 2
 
             # Now we matrix multiply the second hidden layer with the final set of weights.
             # No relu here because a negative score is a useful signal.
             # If the output is -5.0 for 4 we can say, 'definitely not this number'.
-            output_layer = np.dot(hidden_layer_2, weights_3) + bias_3
+            output_layer = hidden_layer_2 @ weights_3 + bias_3
 
             # The function here is the loss function. Remember the one-hot encoded array from earlier?
             # For each of those 10 values we subtract the corresponding prediction made by the network.
             # We then square this to punish large misses and so negatives and positives don't cancel each other out.
             # Then we keep a running loss value.
-            training_loss += np.sum((training_labels[i] - output_layer) ** 2)
+            training_loss += np.sum((batch_labels - output_layer) ** 2)
 
             # This is for the humans reading this.
             # We can see how many predictions it got right
             training_accurate_predictions += int(
-                np.argmax(output_layer) == np.argmax(training_labels[i])
+                np.sum(
+                    np.argmax(output_layer, axis=1) == np.argmax(batch_labels, axis=1)
+                )
             )
 
             # Below is the start of backpropagation.
@@ -166,23 +172,24 @@ def main() -> None:
             # We start at the output layer (target - prediction) and pass the blame backward through each layer.
             # For the hidden layers, relu_deriv stops blame flowing through neurons that were inactive (0),
             # and the dropout mask stops blame flowing through neurons that were turned off this step.
-            output_layer_delta = training_labels[i] - output_layer
-            hidden_layer_2_delta = np.dot(weights_3, output_layer_delta) * relu_deriv(hidden_layer_2)
+            output_layer_delta = batch_labels - output_layer
+            hidden_layer_2_delta = (output_layer_delta @ weights_3.T) * relu_deriv(hidden_layer_2)
             hidden_layer_2_delta *= dropout_mask_2 * 2
-            hidden_layer_1_delta = np.dot(weights_2, hidden_layer_2_delta) * relu_deriv(hidden_layer_1)
+            hidden_layer_1_delta = (hidden_layer_2_delta @ weights_2.T) * relu_deriv(hidden_layer_1)
             hidden_layer_1_delta *= dropout_mask_1 * 2
 
-            # np.outer multiplies every input neuron by every delta in the next layer (how much each weight should change).
+            # Multiply inputs (transposed) by the next layer's deltas to get the total weight nudge
+            # across the batch, then divide by current_batch_size to average it.
             # learning_rate controls how big the nudge is so we don't overshoot.
             # We use += because output_layer_delta is (target - prediction), which already points downhill.
             # The loop then starts again with the updated weights.
-            weights_1 += learning_rate * np.outer(input_layer, hidden_layer_1_delta)
-            weights_2 += learning_rate * np.outer(hidden_layer_1, hidden_layer_2_delta)
-            weights_3 += learning_rate * np.outer(hidden_layer_2, output_layer_delta)
+            weights_1 += learning_rate * (input_layer.T @ hidden_layer_1_delta) / current_batch_size
+            weights_2 += learning_rate * (hidden_layer_1.T @ hidden_layer_2_delta) / current_batch_size
+            weights_3 += learning_rate * (hidden_layer_2.T @ output_layer_delta) / current_batch_size
 
-            bias_1 += learning_rate * hidden_layer_1_delta
-            bias_2 += learning_rate * hidden_layer_2_delta
-            bias_3 += learning_rate * output_layer_delta
+            bias_1 += learning_rate * np.sum(hidden_layer_1_delta, axis=0) / current_batch_size
+            bias_2 += learning_rate * np.sum(hidden_layer_2_delta, axis=0) / current_batch_size
+            bias_3 += learning_rate * np.sum(output_layer_delta, axis=0) / current_batch_size
 
         # Run the same forward pass on the test images.
         # There's no dropout here because we actually want to see each neuron's
@@ -228,6 +235,7 @@ def main() -> None:
         "seed": seed,
         "learning_rate": learning_rate,
         "epochs": epochs,
+        "batch_size": batch_size,
         "hidden_size_1": hidden_size_1,
         "hidden_size_2": hidden_size_2,
         "pixels_per_image": pixels_per_image,
