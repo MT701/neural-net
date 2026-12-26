@@ -109,7 +109,9 @@ def main() -> None:
         training_accurate_predictions = 0
 
         # Now let's loop over each of the training images
-        for i in range(len(training_images)):
+        # Let's randomise the order each epoch so there's no chance of subtle order biases from creeping in.
+        indices = rng.permutation(len(training_images))
+        for i in indices:
             # Input layer, all 784 neurons (pixel values)
             input_layer = training_images[i]
 
