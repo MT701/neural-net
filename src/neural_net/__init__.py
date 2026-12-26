@@ -83,14 +83,14 @@ def main() -> None:
     # Hyperparameters - Chosen numbers by me, these control aspects of the neural network.
     
     # Rate at which the weights are changed. 
-    learning_rate = 0.005
+    learning_rate = 0.05
     # Total number of full passes over the dataset
     epochs = 100
     # Number of training images processed together before updating weights
     batch_size = 64
     # Size of the hidden layers
-    hidden_size_1 = 50
-    hidden_size_2 = 50
+    hidden_size_1 = 128
+    hidden_size_2 = 128
 
     # Input layer size, 28*28 pixel images so 784 features (1 neuron for each grayscale value)
     pixels_per_image = 784
