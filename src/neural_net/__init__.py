@@ -71,8 +71,10 @@ def main() -> None:
     learning_rate = 0.005
     # Total number of full passes over the dataset
     epochs = 100
-    # Size of the hidden layer (100 neurons)
-    hidden_size = 100
+    # Size of the hidden layers
+    hidden_size_1 = 50
+    hidden_size_2 = 50
+
     # Input layer size, 28*28 pixel images so 784 features (1 neuron for each grayscale value)
     pixels_per_image = 784
     # Output layer size, number of labels (0-9) so 10 neurons
@@ -86,13 +88,14 @@ def main() -> None:
     rng = np.random.default_rng(seed)
 
     # Weight initialisation
-    # Here we initialise the weights for the input layer and hidden layer. The 'magic' numbers
+    # Here we initialise the weights for the layers. The 'magic' numbers
     # are to help scale the weights down and center them around 0. This is to help with the training run.
     # Scaling the weights down means nudges from back propagation have a better effect. Centering the weights around
     # 0 (e.g. -0.1 and 0.1) and having negative numbers means the network can get both positive and negative feedback.
     # Positive only weights would bias the network initially. The network could never say 'we need less of that'
-    weights_1 = 0.2 * rng.random((pixels_per_image, hidden_size)) - 0.1
-    weights_2 = 0.2 * rng.random((hidden_size, num_labels)) - 0.1
+    weights_1 = 0.2 * rng.random((pixels_per_image, hidden_size_1)) - 0.1
+    weights_2 = 0.2 * rng.random((hidden_size_1, hidden_size_2)) - 0.1
+    weights_3 = 0.2 * rng.random((hidden_size_2, num_labels)) - 0.1
 
     metrics: list[dict[str, Union[int, float]]] = []
 
@@ -109,30 +112,33 @@ def main() -> None:
         for i in range(len(training_images)):
             # Input layer, all 784 neurons (pixel values)
             input_layer = training_images[i]
-            # Hidden layer contains the value of each neuron for that layer. (100 values in an array)
-            # Matrix multiplication is used. This multiplies each pixel input 
-            # against its matching weight and then sums them up
-            hidden_layer = np.dot(input_layer, weights_1)
-            # Now we use the relu function to decide whether to 'activate' the neuron or not.
-            # Positive values pass through, negative go to 0 (stays quiet)
-            hidden_layer = relu(hidden_layer)
+
+            # First hidden layer (50 values in an array).
+            # Matrix multiplication multiplies each pixel input against its matching weight and sums them up.
+            # ReLU decides whether to 'activate' each neuron: positive values pass through, negative go to 0 (stays quiet).
+            hidden_layer_1 = relu(np.dot(input_layer, weights_1))
 
             # Dropout is a trick to stop the model from overfitting.
             # Overfitting is when a model does really well on the training data, but
             # falls over when it sees real world examples not in the training set.
-        
-            # Here we generate 100 0s & 1s.
-            dropout_mask = rng.integers(low=0, high=2, size=hidden_layer.shape)
+            # Here we generate 50 0s & 1s to temporarily turn ~50% of neurons off.
+            dropout_mask_1 = rng.integers(low=0, high=2, size=hidden_layer_1.shape)
 
-            # By temporarily turning some neurons off it forces the other neurons to improve.
-            # This spreads the workload across all the neurons evenly which helps to generalise the model.
+            # By temporarily turning some neurons off it forces the other neurons to improve,
+            # spreading the workload across all the neurons evenly to help generalise the model.
             # We multiply by 2 to keep the scale, since we turned 50% off.
-            hidden_layer *= dropout_mask * 2
+            hidden_layer_1 *= dropout_mask_1 * 2
 
-            # Now we just matrix multiply the hidden layer with the 2nd set of weights.
+            # Second hidden layer (50 values), using the first hidden layer's outputs as inputs.
+            # Same ReLU activation and 50% dropout pattern as above.
+            hidden_layer_2 = relu(np.dot(hidden_layer_1, weights_2))
+            dropout_mask_2 = rng.integers(low=0, high=2, size=hidden_layer_2.shape)
+            hidden_layer_2 *= dropout_mask_2 * 2
+
+            # Now we matrix multiply the second hidden layer with the final set of weights.
             # No relu here because a negative score is a useful signal.
-            # If the output is -5.0 for 4 we can say, 'definitely not this number' 
-            output_layer = np.dot(hidden_layer, weights_2)
+            # If the output is -5.0 for 4 we can say, 'definitely not this number'.
+            output_layer = np.dot(hidden_layer_2, weights_3)
 
             # The function here is the loss function. Remember the one-hot encoded array from earlier?
             # For each of those 10 values we subtract the corresponding prediction made by the network.
@@ -146,23 +152,29 @@ def main() -> None:
                 np.argmax(output_layer) == np.argmax(training_labels[i])
             )
 
-            # Below is the start of the back propagation.
-            # It is essentially just how much blame belongs to each neuron
-            # and by how much do they need to change (increase or decrease)
+            # Below is the start of backpropagation.
+            # Deltas represent how much blame belongs to each neuron and by how much they need to change.
+            # We start at the output layer (target - prediction) and pass the blame backward through each layer.
+            # For the hidden layers, relu_deriv stops blame flowing through neurons that were inactive (0),
+            # and the dropout mask stops blame flowing through neurons that were turned off this step.
             output_layer_delta = training_labels[i] - output_layer
-            hidden_layer_delta = np.dot(weights_2, output_layer_delta) * relu_deriv(hidden_layer)
-            hidden_layer_delta *= dropout_mask
+            hidden_layer_2_delta = np.dot(weights_3, output_layer_delta) * relu_deriv(hidden_layer_2)
+            hidden_layer_2_delta *= dropout_mask_2 * 2
+            hidden_layer_1_delta = np.dot(weights_2, hidden_layer_2_delta) * relu_deriv(hidden_layer_1)
+            hidden_layer_1_delta *= dropout_mask_1 * 2
 
-            # np.outer multiplies every input neuron by every delta in the next layer (how much it needs to change)
-            # learning rate is by how much it shifts (small nudge so it doesn't overshoot)
-            # the loop then starts again with the updated weights
-            weights_1 += learning_rate * np.outer(input_layer, hidden_layer_delta)
-            weights_2 += learning_rate * np.outer(hidden_layer, output_layer_delta)
+            # np.outer multiplies every input neuron by every delta in the next layer (how much each weight should change).
+            # learning_rate controls how big the nudge is so we don't overshoot.
+            # We use += because output_layer_delta is (target - prediction), which already points downhill.
+            # The loop then starts again with the updated weights.
+            weights_1 += learning_rate * np.outer(input_layer, hidden_layer_1_delta)
+            weights_2 += learning_rate * np.outer(hidden_layer_1, hidden_layer_2_delta)
+            weights_3 += learning_rate * np.outer(hidden_layer_2, output_layer_delta)
 
         # Run the same forward pass on the test images.
         # There's no dropout here because we actually want to see each neuron's
         # contributions. This is the actual performance of the trained weights
-        test_predictions = relu(test_images @ weights_1) @ weights_2
+        test_predictions = relu(relu(test_images @ weights_1) @ weights_2) @ weights_3
 
         # This is test loss for this epoch, we use the same loss function as we did in training.
         test_loss = np.sum((test_labels - test_predictions) ** 2)
@@ -199,7 +211,8 @@ def main() -> None:
         "seed": seed,
         "learning_rate": learning_rate,
         "epochs": epochs,
-        "hidden_size": hidden_size,
+        "hidden_size_1": hidden_size_1,
+        "hidden_size_2": hidden_size_2,
         "pixels_per_image": pixels_per_image,
         "num_labels": num_labels,
     }
