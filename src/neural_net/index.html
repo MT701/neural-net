@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MNIST Digit Predictor</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 680px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #111;
+    }
+    .container {
+      display: flex;
+      gap: 2rem;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    canvas {
+      border: 2px solid #222;
+      border-radius: 6px;
+      background: #000;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .controls {
+      margin-top: 0.75rem;
+      display: flex;
+      gap: 0.5rem;
+    }
+    button {
+      padding: 0.5rem 1rem;
+      font-size: 0.95rem;
+      border: 1px solid #333;
+      border-radius: 4px;
+      background: #fff;
+      cursor: pointer;
+    }
+    button:hover { background: #f0f0f0; }
+    .predictions {
+      flex: 1;
+      min-width: 240px;
+    }
+    .prediction-main {
+      font-size: 2rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+    }
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin: 0.3rem 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .bar-label { width: 1rem; font-weight: 600; }
+    .bar-track {
+      flex: 1;
+      height: 14px;
+      background: #eee;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: #2563eb;
+      width: 0%;
+      transition: width 80ms linear;
+    }
+    .bar-pct { width: 3.5rem; text-align: right; font-size: 0.85rem; }
+    .status { font-size: 0.85rem; color: #555; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>MNIST Digit Predictor</h1>
+  <div id="status" class="status">Loading model.json...</div>
+
+  <div class="container">
+    <div>
+      <canvas id="canvas" width="280" height="280"></canvas>
+      <div class="controls">
+        <button id="predict-btn">Predict</button>
+        <button id="clear-btn">Clear</button>
+      </div>
+    </div>
+
+    <div class="predictions">
+      <div class="prediction-main">Prediction: <span id="top-digit">-</span></div>
+      <div id="bars"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const topDigitEl = document.getElementById("top-digit");
+    const barsEl = document.getElementById("bars");
+
+    // Offscreen 28x28 canvas matching MNIST input size
+    const smallCanvas = document.createElement("canvas");
+    smallCanvas.width = 28;
+    smallCanvas.height = 28;
+    const smallCtx = smallCanvas.getContext("2d");
+
+    let model = null;
+    let drawing = false;
+
+    // Build probability bar UI for digits 0-9
+    const barFills = [];
+    const barPcts = [];
+    for (let d = 0; d < 10; d++) {
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = `
+        <span class="bar-label">${d}</span>
+        <div class="bar-track"><div class="bar-fill"></div></div>
+        <span class="bar-pct">0.0%</span>
+      `;
+      barsEl.appendChild(row);
+      barFills.push(row.querySelector(".bar-fill"));
+      barPcts.push(row.querySelector(".bar-pct"));
+    }
+
+    function clearCanvas() {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      topDigitEl.textContent = "-";
+      for (let d = 0; d < 10; d++) {
+        barFills[d].style.width = "0%";
+        barPcts[d].textContent = "0.0%";
+      }
+    }
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function startDraw(e) {
+      drawing = true;
+      ctx.beginPath();
+      const { x, y } = getPos(e);
+      ctx.moveTo(x, y);
+    }
+
+    function draw(e) {
+      if (!drawing) return;
+      e.preventDefault();
+      const { x, y } = getPos(e);
+      ctx.lineWidth = 20;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#fff";
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+
+    function endDraw() {
+      if (!drawing) return;
+      drawing = false;
+      predict();
+    }
+
+    canvas.addEventListener("mousedown", startDraw);
+    canvas.addEventListener("mousemove", draw);
+    window.addEventListener("mouseup", endDraw);
+    canvas.addEventListener("touchstart", startDraw, { passive: false });
+    canvas.addEventListener("touchmove", draw, { passive: false });
+    window.addEventListener("touchend", endDraw);
+
+    document.getElementById("clear-btn").addEventListener("click", clearCanvas);
+    document.getElementById("predict-btn").addEventListener("click", predict);
+
+    // Neural network math (matches __init__.py)
+    function dense(input, weights, bias) {
+      const outSize = bias.length;
+      const out = new Float64Array(outSize);
+      for (let j = 0; j < outSize; j++) {
+        let sum = bias[j];
+        for (let i = 0; i < input.length; i++) {
+          sum += input[i] * weights[i][j];
+        }
+        out[j] = sum;
+      }
+      return out;
+    }
+
+    function relu(arr) {
+      const out = new Float64Array(arr.length);
+      for (let i = 0; i < arr.length; i++) {
+        out[i] = arr[i] > 0 ? arr[i] : 0;
+      }
+      return out;
+    }
+
+    function softmax(arr) {
+      let max = -Infinity;
+      for (let i = 0; i < arr.length; i++) if (arr[i] > max) max = arr[i];
+      const exps = new Float64Array(arr.length);
+      let sum = 0;
+      for (let i = 0; i < arr.length; i++) {
+        exps[i] = Math.exp(arr[i] - max);
+        sum += exps[i];
+      }
+      for (let i = 0; i < arr.length; i++) exps[i] /= sum;
+      return exps;
+    }
+
+    function getInputPixels() {
+      const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      // 1. Find bounding box of the drawn strokes
+      let minX = width, minY = height, maxX = -1, maxY = -1;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const val = data[(y * width + x) * 4];
+          if (val > 10) {
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (maxX === -1) {
+        return new Float64Array(784);
+      }
+
+      // 2. Scale bounding box to fit inside a 20x20 box (matching MNIST)
+      const boxW = maxX - minX + 1;
+      const boxH = maxY - minY + 1;
+      const scale = 20 / Math.max(boxW, boxH);
+      const drawW = boxW * scale;
+      const drawH = boxH * scale;
+      const offsetX = (28 - drawW) / 2;
+      const offsetY = (28 - drawH) / 2;
+
+      smallCtx.fillStyle = "#000";
+      smallCtx.fillRect(0, 0, 28, 28);
+      smallCtx.drawImage(canvas, minX, minY, boxW, boxH, offsetX, offsetY, drawW, drawH);
+
+      // 3. Re-center by center of mass inside the 28x28 frame
+      const smallImg = smallCtx.getImageData(0, 0, 28, 28);
+      const sd = smallImg.data;
+      let totalMass = 0, massX = 0, massY = 0;
+      for (let y = 0; y < 28; y++) {
+        for (let x = 0; x < 28; x++) {
+          const val = sd[(y * 28 + x) * 4] / 255.0;
+          totalMass += val;
+          massX += x * val;
+          massY += y * val;
+        }
+      }
+
+      if (totalMass > 0) {
+        const shiftX = Math.round(13.5 - massX / totalMass);
+        const shiftY = Math.round(13.5 - massY / totalMass);
+        const shifted = new Float64Array(784);
+        for (let y = 0; y < 28; y++) {
+          for (let x = 0; x < 28; x++) {
+            const sx = x - shiftX;
+            const sy = y - shiftY;
+            if (sx >= 0 && sx < 28 && sy >= 0 && sy < 28) {
+              shifted[y * 28 + x] = sd[(sy * 28 + sx) * 4] / 255.0;
+            }
+          }
+        }
+        return shifted;
+      }
+
+      const pixels = new Float64Array(784);
+      for (let i = 0; i < 784; i++) {
+        pixels[i] = sd[i * 4] / 255.0;
+      }
+      return pixels;
+    }
+
+    function predict() {
+      if (!model) return;
+      const input = getInputPixels();
+      const h1 = relu(dense(input, model.weights_1, model.bias_1));
+      const h2 = relu(dense(h1, model.weights_2, model.bias_2));
+      const probs = softmax(dense(h2, model.weights_3, model.bias_3));
+
+      let topDigit = 0;
+      for (let d = 1; d < 10; d++) {
+        if (probs[d] > probs[topDigit]) topDigit = d;
+      }
+      topDigitEl.textContent = `${topDigit} (${(probs[topDigit] * 100).toFixed(1)}%)`;
+
+      for (let d = 0; d < 10; d++) {
+        const pct = probs[d] * 100;
+        barFills[d].style.width = `${pct.toFixed(1)}%`;
+        barPcts[d].textContent = `${pct.toFixed(1)}%`;
+      }
+    }
+
+    clearCanvas();
+
+    fetch("model.json")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        model = data;
+        statusEl.textContent = "Model loaded. Draw a digit (0–9)!";
+      })
+      .catch((err) => {
+        statusEl.textContent = `Could not load model.json (${err.message}). Run training first and serve this folder with a local HTTP server.`;
+      });
+  </script>
+</body>
+</html>
