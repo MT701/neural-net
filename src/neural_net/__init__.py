@@ -255,3 +255,16 @@ def main() -> None:
     }
     run_path = save_run(config, metrics)
     print(f"\nSaved run log to {run_path}")
+
+    model_path = Path(__file__).resolve().parent / "model.json"
+    model_data = {
+        "weights_1": weights_1.tolist(),
+        "bias_1": bias_1.tolist(),
+        "weights_2": weights_2.tolist(),
+        "bias_2": bias_2.tolist(),
+        "weights_3": weights_3.tolist(),
+        "bias_3": bias_3.tolist(),
+    }
+    with model_path.open("w", encoding="utf-8") as f:
+        json.dump(model_data, f)
+    print(f"Saved model weights to {model_path}")
