@@ -32,6 +32,21 @@ def relu(x: NDArray[np.float64]) -> NDArray[np.float64]:
 def relu_deriv(output: NDArray[np.float64]) -> NDArray[np.float64]:
     return (output > 0).astype(np.float64)
 
+# converts raw scores (logits) into probabilities that sum to 1.0 per row
+def softmax(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    # Subtract the row max first for numerical stability (prevents overflow in np.exp)
+    shifted = x - np.max(x, axis=1, keepdims=True)
+    exps = np.exp(shifted)
+    return exps / np.sum(exps, axis=1, keepdims=True)
+
+# measures how well predicted probabilities match the one-hot target labels
+def cross_entropy_loss(
+    targets: NDArray[np.float64], probs: NDArray[np.float64]
+) -> float:
+    # Clip to avoid log(0)
+    clipped = np.clip(probs, 1e-12, 1.0)
+    return float(-np.sum(targets * np.log(clipped)))
+
 def save_run(
     config: dict[str, Union[int, float]],
     metrics: list[dict[str, Union[int, float]]],
@@ -149,15 +164,12 @@ def main() -> None:
             hidden_layer_2 *= dropout_mask_2 * 2
 
             # Now we matrix multiply the second hidden layer with the final set of weights.
-            # No relu here because a negative score is a useful signal.
-            # If the output is -5.0 for 4 we can say, 'definitely not this number'.
-            output_layer = hidden_layer_2 @ weights_3 + bias_3
+            # Softmax turns the 10 raw scores into probabilities that sum to 1.0.
+            output_layer = softmax(hidden_layer_2 @ weights_3 + bias_3)
 
-            # The function here is the loss function. Remember the one-hot encoded array from earlier?
-            # For each of those 10 values we subtract the corresponding prediction made by the network.
-            # We then square this to punish large misses and so negatives and positives don't cancel each other out.
+            # Cross-entropy loss penalises confident wrong predictions heavily using -log(prob of true label).
             # Then we keep a running loss value.
-            training_loss += np.sum((batch_labels - output_layer) ** 2)
+            training_loss += cross_entropy_loss(batch_labels, output_layer)
 
             # This is for the humans reading this.
             # We can see how many predictions it got right
@@ -194,14 +206,14 @@ def main() -> None:
         # Run the same forward pass on the test images.
         # There's no dropout here because we actually want to see each neuron's
         # contributions. This is the actual performance of the trained weights
-        test_predictions = (
+        test_predictions = softmax(
             relu(relu(test_images @ weights_1 + bias_1) @ weights_2 + bias_2)
             @ weights_3
             + bias_3
         )
 
         # This is test loss for this epoch, we use the same loss function as we did in training.
-        test_loss = np.sum((test_labels - test_predictions) ** 2)
+        test_loss = cross_entropy_loss(test_labels, test_predictions)
         test_accurate_predictions = np.sum(
             np.argmax(test_predictions, axis=1) == np.argmax(test_labels, axis=1)
         )
