@@ -1,24 +1,13 @@
-import gzip
 import json
-import struct
 import numpy as np
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Union
 from numpy.typing import NDArray
 
-DATA_DIR = Path(__file__).resolve().parent / "data" / "mnist"
+from .data import DATA_DIR, load_images, load_labels
+
 RUNS_DIR = Path(__file__).resolve().parent / "runs"
-
-def load_images(path: Path) -> NDArray[np.uint8]:
-    with gzip.open(path, "rb") as f:
-        _, n, rows, cols = struct.unpack(">IIII", f.read(16))
-        return np.frombuffer(f.read(), dtype=np.uint8).reshape(n, rows, cols)
-
-def load_labels(path: Path) -> NDArray[np.uint8]:
-    with gzip.open(path, "rb") as f:
-        struct.unpack(">II", f.read(8))
-        return np.frombuffer(f.read(), dtype=np.uint8)
 
 def encode_labels(labels: NDArray[np.uint8], dimension: int=10) -> NDArray[np.float64]:
     encoded_labels = labels[..., None] == np.arange(dimension)[None]
